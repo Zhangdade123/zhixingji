@@ -914,6 +914,33 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
   .note-document .note-format-toolbar{--format-size:34px}
 }
 
+
+.note-page-window{
+  --note-page-height:clamp(300px,calc(100dvh - 265px),720px);
+  height:var(--note-page-height);
+  overflow:hidden;border:1px solid var(--border);border-radius:10px;
+  padding-inline:12px;background:var(--surface,#fff);
+}
+.note-page-window .editor-body{
+  height:100%;min-height:0;column-count:1;column-fill:auto;column-gap:24px;
+  padding-block:10px;
+}
+.note-page-window .editor-body img{
+  max-height:calc(var(--note-page-height) - 56px);width:auto;height:auto;object-fit:contain;
+}
+.note-page-window .editor-body table{
+  max-height:calc(var(--note-page-height) - 32px);overflow:auto;
+}
+.note-page-nav{display:flex;justify-content:center;align-items:center;gap:10px;padding:8px 0 4px}
+.note-page-nav output{font-size:13px;color:var(--muted);min-width:78px;text-align:center;font-variant-numeric:tabular-nums}
+.note-page-nav .btn{padding:5px 10px;font-size:13px}
+.note-page-nav button:disabled{opacity:.45;cursor:default}
+.todo-note-link{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-size:inherit;padding:2px 4px}
+.todo-note-link svg{width:13px;height:13px}
+.todo-note-link:hover,.todo-note-link:focus-visible{text-decoration:underline}
+@media(max-width:860px){
+  .note-page-window{--note-page-height:clamp(245px,calc(100dvh - 320px),620px)}
+}
 </style>
 <link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="theme-color" content="#28386c"><meta name="apple-mobile-web-app-capable" content="yes">
 </head>
@@ -1576,6 +1603,19 @@ function todoMenu(t){
     </div>
   </details>`;
 }
+function todoNoteSelector(prefix,selected){
+  const notes=DB.notes.slice().sort((a,b)=>(a.title||'').localeCompare(b.title||'','zh-CN'));
+  const missing=selected&&!notes.some(n=>n.id===selected);
+  const unavailable=missing?`<option value="${esc(selected)}" selected>关联笔记不可用</option>`:'';
+  const options=notes.map(note=>`<option value="${esc(note.id)}" ${note.id===selected?'selected':''}>${esc(note.title||'未命名笔记')}</option>`).join('');
+  return `<div class="field"><label for="${prefix}-related-note">关联现有笔记</label><select id="${prefix}-related-note"><option value="">不关联笔记</option>${unavailable}${options}</select></div>`;
+}
+function todoNoteLink(todo){
+  const note=noteById(todo.relatedNoteId)||noteById(todo.linkedNoteId);
+  if(!note)return '';
+  return `<button type="button" class="todo-note-link" data-act="open-note" data-id="${esc(note.id)}" title="${esc(note.title||'未命名笔记')}">${I.note}查看笔记</button>`;
+}
+
 function todoRow(t,opt){
   opt=opt||{};
   const st=tState(t);
@@ -1587,6 +1627,7 @@ function todoRow(t,opt){
   (t.tags||[]).forEach(tg=>meta.push(`<span class="tag-chip tag-hash">#${esc(tg)}</span>`));
   if(t.attachments.length)meta.push(`<span class="tag-chip">${I.attach}${t.attachments.length} 个附件</span>`);
   if(!t.date&&t.createdAt&&Date.now()-t.createdAt>14*864e5)meta.push(`<span class="stale-chip">搁置 ${Math.floor((Date.now()-t.createdAt)/864e5)} 天</span>`);
+  const noteLink=todoNoteLink(t);if(noteLink)meta.push(noteLink);
   const over=st==='overdue';
   return `<li class="todo-row ${t.done?'is-done':''}">
     <button class="check" data-act="toggle-todo" data-id="${t.id}" aria-label="切换完成">${OKMARK}</button>
@@ -1784,7 +1825,7 @@ function doneRow(t){
     <button class="check" data-act="toggle-todo" data-id="${t.id}">${OKMARK}</button>
     <div class="todo-main" data-act="open-todo" data-id="${t.id}">
       <div class="todo-title">${esc(t.title)}</div>${checklistProgress(t)}
-      <div class="todo-meta">${t.date?`<span class="tag-chip">${I.cal}${relDay(t.date)}</span>`:''}<span class="tag-chip">完成于 ${fmtTime(t.doneAt)}</span></div>
+      <div class="todo-meta">${t.date?`<span class="tag-chip">${I.cal}${relDay(t.date)}</span>`:''}<span class="tag-chip">完成于 ${fmtTime(t.doneAt)}</span>${todoNoteLink(t)}</div>
     </div><div class="todo-side">${todoMenu(t)}<button class="todo-delete" data-act="remove-todo" data-id="${t.id}" aria-label="删除此事项（移入回收站）" title="删除（移入回收站）">${I.trash}</button></div>
   </li>`;
 }
@@ -2063,7 +2104,14 @@ function editorHtml(n){
       <input id="tag-input" placeholder="回车添加"></div>
     </div>
     ${noteEditorToolbar()}
-    <div class="editor-body" id="ed-body" contenteditable="true" data-ph="开始书写正文……"></div>
+    <div class="note-page-window">
+      <div class="editor-body" id="ed-body" contenteditable="true" data-ph="开始书写正文……"></div>
+    </div>
+    <nav class="note-page-nav" aria-label="笔记正文分页">
+      <button type="button" class="btn btn-ghost" data-page-direction="-1" disabled>上一页</button>
+      <output aria-live="polite">第 1 / 1 页</output>
+      <button type="button" class="btn btn-ghost" data-page-direction="1" disabled>下一页</button>
+    </nav>
     <div class="attach-strip" id="attachStrip">
       ${(n.attachments||[]).map(a=>`<span class="attach-file">${I.file}${attachmentLink(a)}<span class="sz">${fmtSize(a.size)}</span><button data-act="note-del-file" data-file="${esc(a.id||a.name)}" aria-label="移除附件">${I.x}</button></span>`).join('')}
     </div>
@@ -2119,6 +2167,89 @@ function toggleNoteFullscreen(force){
   const button=$('[data-act="note-fullscreen"]');
   if(button){button.textContent=ui.noteFullscreen?'退出全屏':'全屏编辑';button.setAttribute('aria-pressed',String(ui.noteFullscreen));button.title=ui.noteFullscreen?'退出全屏（Esc）':'全屏编辑';}
 }
+function bindNotePages(body, formatting){
+  const viewport=body.parentElement;
+  const pager=viewport.nextElementSibling;
+  const previous=pager.querySelector('[data-page-direction="-1"]');
+  const next=pager.querySelector('[data-page-direction="1"]');
+  const label=pager.querySelector('output');
+  const controller=new AbortController();
+  const options={signal:controller.signal};
+  let page=0,pages=1,pitch=1,frame=0;
+
+  function show(index){
+    page=Math.min(pages-1,Math.max(0,index));
+    const left=page*pitch;
+    if(Math.abs(viewport.scrollLeft-left)>1)viewport.scrollLeft=left;
+    if(viewport.scrollTop)viewport.scrollTop=0;
+    previous.disabled=page===0;
+    next.disabled=page>=pages-1;
+    const status=`第 ${page+1} / ${pages} 页`;
+    if(label.textContent!==status)label.textContent=status;
+  }
+
+  function refresh(){
+    if(!viewport.clientWidth)return;
+    const gap=parseFloat(getComputedStyle(body).columnGap)||0;
+    pitch=body.clientWidth+gap;
+    pages=1+Math.max(0,Math.round((viewport.scrollWidth-viewport.clientWidth)/pitch));
+    if(body.contains(document.activeElement)){
+      const active=document.activeElement;
+      const range=noteSelection(body);
+      const rect=active===body&&range?.collapsed?range.getClientRects()[0]:active!==body?active.getBoundingClientRect():null;
+      if(rect){
+        const x=rect.left-viewport.getBoundingClientRect().left-viewport.clientLeft-parseFloat(getComputedStyle(viewport).paddingLeft)+viewport.scrollLeft;
+        show(Math.floor((x+gap/2)/pitch));
+        return;
+      }
+    }
+    show(page);
+  }
+
+  function schedule(){
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(refresh);
+  }
+
+  function turn(direction){
+    formatting.forgetSelection();
+    if(noteSelection(body))getSelection().removeAllRanges();
+    show(page+direction);
+  }
+
+  function focusPage(){
+    if(noteSelection(body)||formatting.hasSelection())return;
+    body.focus({preventScroll:true});
+    show(page);
+    const rect=viewport.getBoundingClientRect();
+    const x=rect.left+Math.min(18,rect.width/2);
+    const y=Math.min(innerHeight-1,Math.max(1,rect.top+15));
+    const position=document.caretPositionFromPoint?.(x,y);
+    const range=position?document.createRange():document.caretRangeFromPoint?.(x,y);
+    if(position)range.setStart(position.offsetNode,position.offset);
+    if(range&&body.contains(range.startContainer)){
+      range.collapse(true);
+      const selection=getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      formatting.rememberSelection();
+    }
+  }
+
+  previous.addEventListener('click',()=>turn(-1),options);
+  next.addEventListener('click',()=>turn(1),options);
+  body.addEventListener('input',schedule,options);
+  body.addEventListener('load',schedule,{...options,capture:true});
+  body.addEventListener('focusin',schedule,options);
+  document.addEventListener('selectionchange',()=>{
+    if(body.contains(document.activeElement))schedule();
+  },options);
+  const observer=new ResizeObserver(schedule);
+  observer.observe(viewport);
+  refresh();
+  return {focusPage,cancel(){controller.abort();observer.disconnect();cancelAnimationFrame(frame);}};
+}
+
 function bindEditor(n){
   disposeEditor();
   const body=$('#ed-body'),title=$('#ed-title'),state=$('#saveState');body.innerHTML=normalizeNoteParagraphs(sanitizeHtml(n.content||''))||'<p><br></p>';
@@ -2135,11 +2266,12 @@ function bindEditor(n){
   const autoSave=debounce(doSave,600);
   const onChange=()=>{dirty=true;state.textContent='正在保存…';state.classList.add('saving');autoSave();};
   const formatting=bindNoteFormatting(body,onChange);
+  const pagination=bindNotePages(body,formatting);
   editorSession={
     hasDraft:()=>dirty,
     flush:()=>{autoSave.cancel();doSave();},
-    cancel:()=>{autoSave.cancel();closed=true;formatting.cancel();},
-    restoreSelection:formatting.restoreSelection
+    cancel:()=>{autoSave.cancel();closed=true;formatting.cancel();pagination.cancel();},
+    restoreSelection:()=>{pagination.focusPage();formatting.restoreSelection();}
   };
   window._flushEditor=()=>editorSession?.flush();
   title.addEventListener('input',onChange);
@@ -2308,7 +2440,7 @@ function bindNoteFormatting(body,onChange){
       e.preventDefault();execEdit(e.shiftKey?'outdent':'indent');
     }
   },options);
-  return {restoreSelection,cancel:()=>controller.abort()};
+  return {restoreSelection,rememberSelection,hasSelection:()=>!!selectionRange&&body.contains(selectionRange.commonAncestorContainer),forgetSelection:()=>{selectionRange=null;},cancel:()=>controller.abort()};
 }
 function execEdit(cmd){
   const body=$('#ed-body');
@@ -2848,6 +2980,7 @@ function openTodo(id){
           <div class="field" style="display:flex;flex-direction:column;flex:1;min-height:0">
             <label>备注</label><textarea class="big-note" id="mf-note" placeholder="补充说明……">${esc(t.note)}</textarea>
           </div>
+          ${todoNoteSelector('mf',t.relatedNoteId)}
           ${checklistEditor(t)}<div class="field" style="margin-bottom:0"><label>附件</label>
             <div class="picked-files" id="mf-picked">${t.attachments.map(a=>pickedFileHtml(a,`<button data-act="del-attach" data-id="${t.id}" data-name="${esc(a.name)}" style="color:var(--muted);display:grid;place-items:center">${I.x}</button>`)).join('')}</div>
             ${pasteAttachmentButton('mf-files')}<label class="drop-zone" id="mf-drop">${I.upcloud}<div>点击或拖拽文件到此处上传</div><div class="dz-sub">单个文件不超过 20MB · 保存后自动上传（需启用附件云存储）</div><input type="file" id="mf-files" hidden multiple></label>
@@ -2902,6 +3035,7 @@ function openNewTodo(presetDate){
           <div class="field" style="display:flex;flex-direction:column;flex:1;min-height:0">
             <label>备注</label><textarea class="big-note" id="nt-note" placeholder="补充说明..."></textarea>
           </div>
+          ${todoNoteSelector('nt',null)}
           ${checklistEditor({})}<div class="field" style="margin-bottom:0"><label>附件</label>
             <div class="picked-files" id="nt-picked"></div>
             ${pasteAttachmentButton('nt-files')}<label class="drop-zone" id="nt-drop">${I.upcloud}<div>点击或拖拽文件到此处上传</div><div class="dz-sub">单个文件不超过 20MB · 保存后自动上传（需启用附件云存储）</div><input type="file" id="nt-files" hidden multiple></label>
@@ -3231,6 +3365,7 @@ function collectNtForm(){
     repeat:$('#nt-repeat').value,
     reminder:($('#nt-reminder').value||'').replace('T',' ')||null,
     note:$('#nt-note').value,
+    relatedNoteId:$('#nt-related-note').value||null,
     attachments:ui.ntFiles.slice(),checklist:readChecklist()
   }};
 }
@@ -3316,6 +3451,7 @@ function applyTodoForm(id){
   t.priority=pb?pb.dataset.v:'mid';
   t.tags=parseTags($('#mf-tags').value);
   t.note=$('#mf-note').value;t.checklist=readChecklist();
+  t.relatedNoteId=$('#mf-related-note').value||null;
   return t;
 }
 function saveTodo(id){
