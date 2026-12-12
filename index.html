@@ -917,9 +917,7 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 
 .note-page-window{
   --note-page-height:clamp(300px,calc(100dvh - 265px),720px);
-  height:var(--note-page-height);
-  overflow:hidden;border:1px solid var(--border);border-radius:10px;
-  padding-inline:12px;background:var(--surface,#fff);
+  min-width:0;height:var(--note-page-height);overflow:hidden;
 }
 .note-page-window .editor-body{
   height:100%;min-height:0;column-count:1;column-fill:auto;column-gap:24px;
@@ -931,10 +929,17 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 .note-page-window .editor-body table{
   max-height:calc(var(--note-page-height) - 32px);overflow:auto;
 }
-.note-page-nav{display:flex;justify-content:center;align-items:center;gap:10px;padding:8px 0 4px}
-.note-page-nav output{font-size:13px;color:var(--muted);min-width:78px;text-align:center;font-variant-numeric:tabular-nums}
-.note-page-nav .btn{padding:5px 10px;font-size:13px}
+.note-page-nav{
+  display:flex;justify-content:center;align-items:center;gap:8px;
+  border-top:1px solid var(--divider);padding:7px 0 1px;
+}
+.note-page-nav output{font-size:13px;color:var(--muted);min-width:76px;text-align:center;font-variant-numeric:tabular-nums}
+.note-page-nav .btn{padding:5px 10px;border-color:transparent;background:transparent;font-size:13px;box-shadow:none}
+.note-page-nav .btn:not(:disabled):hover{background:var(--accent-weak);color:var(--accent)}
 .note-page-nav button:disabled{opacity:.45;cursor:default}
+.todo-modal .todo-note-field{width:min(100%,248px);margin-top:1px}
+.todo-modal .todo-note-field select{height:36px;padding:5px 10px;border-radius:8px;background:var(--bg)}
+@media(max-width:860px){.todo-modal .todo-note-field select{min-height:40px}}
 .todo-note-link{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-size:inherit;padding:2px 4px}
 .todo-note-link svg{width:13px;height:13px}
 .todo-note-link:hover,.todo-note-link:focus-visible{text-decoration:underline}
@@ -1604,11 +1609,22 @@ function todoMenu(t){
   </details>`;
 }
 function todoNoteSelector(prefix,selected){
-  const notes=DB.notes.slice().sort((a,b)=>(a.title||'').localeCompare(b.title||'','zh-CN'));
-  const missing=selected&&!notes.some(n=>n.id===selected);
+  const byTitle=new Intl.Collator('zh-CN',{numeric:true});
+  const editedAt=note=>Number(note.updatedAt)||Number(note.createdAt)||0;
+  const notes=DB.notes.slice().sort((a,b)=>editedAt(b)-editedAt(a)||byTitle.compare(a.title||'',b.title||''));
+  const groups=new Map();
+  const untagged=[];
+  for(const note of notes){
+    const tag=(note.tags||[]).find(value=>value.trim())?.trim();
+    if(!tag){untagged.push(note);continue;}
+    if(!groups.has(tag))groups.set(tag,[]);
+    groups.get(tag).push(note);
+  }
+  const missing=selected&&!notes.some(note=>note.id===selected);
   const unavailable=missing?`<option value="${esc(selected)}" selected>关联笔记不可用</option>`:'';
-  const options=notes.map(note=>`<option value="${esc(note.id)}" ${note.id===selected?'selected':''}>${esc(note.title||'未命名笔记')}</option>`).join('');
-  return `<div class="field"><label for="${prefix}-related-note">关联现有笔记</label><select id="${prefix}-related-note"><option value="">不关联笔记</option>${unavailable}${options}</select></div>`;
+  const group=(label,items)=>`<optgroup label="${esc(label)}">${items.map(note=>`<option value="${esc(note.id)}" ${note.id===selected?'selected':''}>${esc(note.title||'未命名笔记')}</option>`).join('')}</optgroup>`;
+  const tagged=[...groups.keys()].sort((a,b)=>byTitle.compare(a,b)).map(tag=>group('#'+tag,groups.get(tag))).join('');
+  return `<div class="field todo-note-field"><label for="${prefix}-related-note">关联现有笔记</label><select id="${prefix}-related-note"><option value="">不关联笔记</option>${unavailable}${tagged}${untagged.length?group('无标签',untagged):''}</select></div>`;
 }
 function todoNoteLink(todo){
   const note=noteById(todo.relatedNoteId)||noteById(todo.linkedNoteId);
@@ -2975,12 +2991,12 @@ function openTodo(id){
             <div class="field"><label>提醒（何时通知）</label><input type="datetime-local" id="mf-reminder" value="${(t.reminder||'').replace(' ','T')}"></div>
             <div class="field"><label>重复</label><select id="mf-repeat">${repeatOptionsHtml(t.repeat)}</select></div>
           </div>
+          ${todoNoteSelector('mf',t.relatedNoteId)}
         </div>
         <div class="form-col form-right">
           <div class="field" style="display:flex;flex-direction:column;flex:1;min-height:0">
             <label>备注</label><textarea class="big-note" id="mf-note" placeholder="补充说明……">${esc(t.note)}</textarea>
           </div>
-          ${todoNoteSelector('mf',t.relatedNoteId)}
           ${checklistEditor(t)}<div class="field" style="margin-bottom:0"><label>附件</label>
             <div class="picked-files" id="mf-picked">${t.attachments.map(a=>pickedFileHtml(a,`<button data-act="del-attach" data-id="${t.id}" data-name="${esc(a.name)}" style="color:var(--muted);display:grid;place-items:center">${I.x}</button>`)).join('')}</div>
             ${pasteAttachmentButton('mf-files')}<label class="drop-zone" id="mf-drop">${I.upcloud}<div>点击或拖拽文件到此处上传</div><div class="dz-sub">单个文件不超过 20MB · 保存后自动上传（需启用附件云存储）</div><input type="file" id="mf-files" hidden multiple></label>
@@ -3030,12 +3046,12 @@ function openNewTodo(presetDate){
             <div class="field"><label>提醒（可选）</label><input type="datetime-local" id="nt-reminder"></div>
             <div class="field"><label>重复</label><select id="nt-repeat">${repeatOptionsHtml('none')}</select></div>
           </div>
+          ${todoNoteSelector('nt',null)}
         </div>
         <div class="form-col form-right">
           <div class="field" style="display:flex;flex-direction:column;flex:1;min-height:0">
             <label>备注</label><textarea class="big-note" id="nt-note" placeholder="补充说明..."></textarea>
           </div>
-          ${todoNoteSelector('nt',null)}
           ${checklistEditor({})}<div class="field" style="margin-bottom:0"><label>附件</label>
             <div class="picked-files" id="nt-picked"></div>
             ${pasteAttachmentButton('nt-files')}<label class="drop-zone" id="nt-drop">${I.upcloud}<div>点击或拖拽文件到此处上传</div><div class="dz-sub">单个文件不超过 20MB · 保存后自动上传（需启用附件云存储）</div><input type="file" id="nt-files" hidden multiple></label>
