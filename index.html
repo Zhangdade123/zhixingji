@@ -938,8 +938,38 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 .note-page-nav .btn:not(:disabled):hover{background:var(--accent-weak);color:var(--accent)}
 .note-page-nav button:disabled{opacity:.45;cursor:default}
 .todo-modal .todo-note-field{width:min(100%,248px);margin-top:1px}
-.todo-modal .todo-note-field select{height:36px;padding:5px 10px;border-radius:8px;background:var(--bg)}
-@media(max-width:860px){.todo-modal .todo-note-field select{min-height:40px}}
+.todo-note-picker summary{list-style:none;cursor:pointer}
+.todo-note-picker summary::-webkit-details-marker{display:none}
+.todo-note-trigger{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;
+  padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);
+  font-size:14px;color:var(--body);
+}
+.todo-note-trigger span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.todo-note-trigger::after,.todo-note-group summary::before{
+  content:"";width:6px;height:6px;flex:none;border-right:1px solid currentColor;border-bottom:1px solid currentColor;
+}
+.todo-note-trigger::after{transform:rotate(45deg);margin:0 2px 3px}
+.todo-note-picker[open]>.todo-note-trigger::after{transform:rotate(225deg);margin-bottom:-3px}
+.todo-note-options{
+  max-height:min(240px,32dvh);overflow-y:auto;margin-top:5px;padding:4px;
+  border:1px solid var(--border);border-radius:8px;background:#fff;
+}
+.todo-note-group summary{
+  display:flex;align-items:center;gap:8px;padding:6px 8px;color:var(--muted);font-size:13px;font-weight:600;
+}
+.todo-note-group summary::before{transform:rotate(-45deg)}
+.todo-note-group[open]>summary::before{transform:rotate(45deg)}
+.todo-note-options button{
+  display:block;width:100%;padding:5px 8px;text-align:left;font-size:13px;
+  border-radius:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.todo-note-group button{padding-inline-start:22px}
+.todo-note-options button:hover,.todo-note-options button[aria-pressed="true"]{
+  background:var(--accent-weak);color:var(--accent);
+}
+.todo-note-picker summary:focus-visible,.todo-note-picker button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:860px){.todo-note-trigger,.todo-note-options button,.todo-note-group summary{min-height:40px}}
 .todo-note-link{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-size:inherit;padding:2px 4px}
 .todo-note-link svg{width:13px;height:13px}
 .todo-note-link:hover,.todo-note-link:focus-visible{text-decoration:underline}
@@ -1612,19 +1642,56 @@ function todoNoteSelector(prefix,selected){
   const byTitle=new Intl.Collator('zh-CN',{numeric:true});
   const editedAt=note=>Number(note.updatedAt)||Number(note.createdAt)||0;
   const notes=DB.notes.slice().sort((a,b)=>editedAt(b)-editedAt(a)||byTitle.compare(a.title||'',b.title||''));
-  const groups=new Map();
-  const untagged=[];
+  const byType=new Map(DB.categories.map(type=>[type.id,[]]));
+  const untyped=[];
   for(const note of notes){
-    const tag=(note.tags||[]).find(value=>value.trim())?.trim();
-    if(!tag){untagged.push(note);continue;}
-    if(!groups.has(tag))groups.set(tag,[]);
-    groups.get(tag).push(note);
+    const group=byType.get(note.cat)||untyped;
+    group.push(note);
   }
-  const missing=selected&&!notes.some(note=>note.id===selected);
-  const unavailable=missing?`<option value="${esc(selected)}" selected>关联笔记不可用</option>`:'';
-  const group=(label,items)=>`<optgroup label="${esc(label)}">${items.map(note=>`<option value="${esc(note.id)}" ${note.id===selected?'selected':''}>${esc(note.title||'未命名笔记')}</option>`).join('')}</optgroup>`;
-  const tagged=[...groups.keys()].sort((a,b)=>byTitle.compare(a,b)).map(tag=>group('#'+tag,groups.get(tag))).join('');
-  return `<div class="field todo-note-field"><label for="${prefix}-related-note">关联现有笔记</label><select id="${prefix}-related-note"><option value="">不关联笔记</option>${unavailable}${tagged}${untagged.length?group('无标签',untagged):''}</select></div>`;
+  const option=(id,title)=>`<button type="button" data-note-choice="${esc(id)}" aria-pressed="${id===(selected||'')}">${esc(title)}</button>`;
+  const group=(label,items)=>items.length?`
+    <details class="todo-note-group" ${items.some(note=>note.id===selected)?'open':''}>
+      <summary>${esc(label)}</summary>
+      ${items.map(note=>option(note.id,note.title||'未命名笔记')).join('')}
+    </details>`:'';
+  const linked=notes.find(note=>note.id===selected);
+  const title=linked?(linked.title||'未命名笔记'):selected?'关联笔记不可用':'不关联笔记';
+  return `<div class="field todo-note-field">
+    <label id="${prefix}-related-note-label">关联现有笔记</label>
+    <input type="hidden" id="${prefix}-related-note" value="${esc(selected||'')}">
+    <details class="todo-note-picker">
+      <summary class="todo-note-trigger" aria-labelledby="${prefix}-related-note-label ${prefix}-related-note-value">
+        <span id="${prefix}-related-note-value">${esc(title)}</span>
+      </summary>
+      <div class="todo-note-options">
+        ${option('','不关联笔记')}
+        ${DB.categories.map(type=>group(type.name,byType.get(type.id))).join('')}
+        ${group('无类型',untyped)}
+      </div>
+    </details>
+  </div>`;
+}
+function bindTodoNoteSelector(prefix){
+  const input=$('#'+prefix+'-related-note');
+  const picker=input.nextElementSibling;
+  const trigger=picker.querySelector('.todo-note-trigger');
+  const value=$('#'+prefix+'-related-note-value');
+  picker.addEventListener('click',event=>{
+    const choice=event.target.closest('button[data-note-choice]');
+    if(!choice)return;
+    input.value=choice.dataset.noteChoice;
+    value.textContent=choice.textContent;
+    picker.querySelectorAll('[data-note-choice]').forEach(button=>button.setAttribute('aria-pressed',String(button===choice)));
+    picker.open=false;
+    trigger.focus({preventScroll:true});
+  });
+  picker.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!picker.open)return;
+    event.preventDefault();
+    event.stopPropagation();
+    picker.open=false;
+    trigger.focus({preventScroll:true});
+  });
 }
 function todoNoteLink(todo){
   const note=noteById(todo.relatedNoteId)||noteById(todo.linkedNoteId);
@@ -3018,6 +3085,7 @@ function openTodo(id){
     const ok=await checkFileSize(files);if(!ok.length)return;
     if(!$('#mf-title')||$('#modalMask .todo-modal')?.dataset.todoId!==id){toast('文件已保存，请重新选择后关联事项');return;}applyTodoForm(id);t.attachments.push(...ok);persist();openTodo(id);toast('已添加 '+ok.length+' 个附件');
   });
+  bindTodoNoteSelector('mf');
   $('#mf-dl').addEventListener('input',()=>syncQuickActive('mf'));
   $('#mf-cat').addEventListener('change',e=>{const dot=$('#mf-cat').closest('.cat-select-wrap').querySelector('.cs-dot');if(dot)dot.style.background=catColor(e.target.value);});
 }
@@ -3073,6 +3141,7 @@ function openNewTodo(presetDate){
     const ok=await checkFileSize(files);if(!ok.length)return;
     if(!$('#nt-title'))return;ui.ntFiles.push(...ok);renderNtFiles();
   });
+  bindTodoNoteSelector('nt');
   $('#nt-dl').addEventListener('input',()=>syncQuickActive('nt'));
   $('#nt-cat').addEventListener('change',e=>{const dot=$('#nt-cat').closest('.cat-select-wrap').querySelector('.cs-dot');if(dot)dot.style.background=catColor(e.target.value);});
 }
