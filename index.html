@@ -871,6 +871,8 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 .note-document .editor-toolbar .mini-pop{left:0;right:auto;min-width:120px}
 .note-mobile-back{display:none}
 @media(min-width:861px){
+  .view.notes-view{max-width:none;padding-inline:0}
+  .notes-wrap:not(.note-fullscreen){margin-inline:0}
   .notes-wrap:not(.note-fullscreen){--note-list-track:min(var(--note-list-width, 360px), 46%);grid-template-columns:minmax(0,var(--note-list-track)) minmax(0,1fr)}
   .notes-wrap:not(.note-fullscreen) .note-divider{display:block;position:absolute;z-index:6;top:0;bottom:0;left:var(--note-list-track);width:12px;transform:translateX(-50%);cursor:col-resize;touch-action:none}
   .note-divider:hover,.note-divider:focus-visible,.note-divider.dragging{background:var(--accent-weak)}
@@ -974,7 +976,8 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 .todo-note-link svg{width:13px;height:13px}
 .todo-note-link:hover,.todo-note-link:focus-visible{text-decoration:underline}
 @media(max-width:860px){
-  .note-page-window{--note-page-height:clamp(245px,calc(100dvh - 320px),620px)}
+  .note-page-window{--note-page-height:min(clamp(245px,calc(100dvh - 320px),620px),max(110px,calc(var(--visible-height,100dvh) - 120px))) }
+  .note-document:focus-within{padding-bottom:max(0px,calc(100dvh - var(--visible-height,100dvh)))}
 }
 </style>
 <link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="theme-color" content="#28386c"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -2271,18 +2274,52 @@ function bindNotePages(body, formatting){
     if(label.textContent!==status)label.textContent=status;
   }
 
+  // A collapsed range on an empty paragraph or checklist row can have no box.
+  // Measure the adjacent break/text without touching the live IME selection.
+  function caretRect(range){
+    const rect=range.getClientRects()[0];
+    if(rect?.height)return rect;
+    const node=range.startContainer,offset=range.startOffset;
+    const probe=range.cloneRange();
+    const end=offset>0;
+    if(node.nodeType===Node.TEXT_NODE){
+      if(!node.length)return node.parentElement.getClientRects()[0];
+      if(end)probe.setStart(node,offset-1);
+      else probe.setEnd(node,1);
+    }else{
+      const child=node.childNodes[offset];
+      if(child?.nodeName==='BR')return child.getClientRects()[0]||node.getClientRects()[0];
+      if(!node.childNodes.length)return node.getClientRects()[0];
+      probe.selectNode(node.childNodes[end?offset-1:0]);
+    }
+    const boxes=probe.getClientRects();
+    return boxes[end?boxes.length-1:0];
+  }
+
+  let reveal=false;
   function refresh(){
     if(!viewport.clientWidth)return;
+    const typing=reveal;
+    reveal=false;
     const gap=parseFloat(getComputedStyle(body).columnGap)||0;
     pitch=body.clientWidth+gap;
     pages=1+Math.max(0,Math.round((viewport.scrollWidth-viewport.clientWidth)/pitch));
     if(body.contains(document.activeElement)){
       const active=document.activeElement;
       const range=noteSelection(body);
-      const rect=active===body&&range?.collapsed?range.getClientRects()[0]:active!==body?active.getBoundingClientRect():null;
+      const rect=active===body&&range?.collapsed?caretRect(range):active!==body?active.getBoundingClientRect():null;
       if(rect){
         const x=rect.left-viewport.getBoundingClientRect().left-viewport.clientLeft-parseFloat(getComputedStyle(viewport).paddingLeft)+viewport.scrollLeft;
         show(Math.floor((x+gap/2)/pitch));
+        if(typing&&matchMedia('(max-width:860px)').matches){
+          const screen=window.visualViewport;
+          const top=screen?.offsetTop||0;
+          if(rect.top<top+4||rect.bottom>top+(screen?.height||innerHeight)-72){
+            const pane=viewport.closest('.note-fullscreen .note-edit-pane')||window;
+            const bounds=viewport.getBoundingClientRect();
+            pane.scrollBy({top:bounds.top-top-8,behavior:'instant'});
+          }
+        }
         return;
       }
     }
@@ -2321,7 +2358,13 @@ function bindNotePages(body, formatting){
 
   previous.addEventListener('click',()=>turn(-1),options);
   next.addEventListener('click',()=>turn(1),options);
-  body.addEventListener('input',schedule,options);
+  function followTyping(){
+    reveal=true;
+    schedule();
+  }
+  body.addEventListener('input',followTyping,options);
+  body.addEventListener('compositionend',followTyping,options);
+  window.visualViewport?.addEventListener('resize',followTyping,options);
   body.addEventListener('load',schedule,{...options,capture:true});
   body.addEventListener('focusin',schedule,options);
   document.addEventListener('selectionchange',()=>{
