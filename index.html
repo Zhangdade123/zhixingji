@@ -977,6 +977,9 @@ input[type=datetime-local]::-webkit-datetime-edit-ampm-field:focus{background:no
 .todo-note-link:hover,.todo-note-link:focus-visible{text-decoration:underline}
 @media(max-width:860px){
   .note-page-window{--note-page-height:min(clamp(245px,calc(100dvh - 320px),620px),max(110px,calc(var(--visible-height,100dvh) - 120px))) }
+  .note-page-window .editor-body{display:flow-root;columns:auto;height:auto;min-height:100%}
+  .note-page-window::after{content:"";display:block;height:100%}
+  .editor-foot{flex-wrap:wrap}
   .note-document:focus-within{padding-bottom:max(0px,calc(100dvh - var(--visible-height,100dvh)))}
 }
 </style>
@@ -2263,11 +2266,55 @@ function bindNotePages(body, formatting){
   const options={signal:controller.signal};
   let page=0,pages=1,pitch=1,frame=0;
 
+  const mobile=matchMedia('(max-width:860px)');
+  let slices=null;
+
+  // Mobile WebKit can lay out an editable column vertically without reporting
+  // horizontal overflow. Measure rendered lines in one continuous document.
+  function measurePages(){
+    const origin=body.getBoundingClientRect().top;
+    const height=viewport.clientHeight;
+    const lines=[];
+    function collect(node){
+      if(node.nodeType===Node.TEXT_NODE){
+        probe.selectNodeContents(node);
+        for(const rect of probe.getClientRects())add(rect);
+      }else if(node.matches('img,table,hr,br,input')||!node.firstChild){
+        add(node.getBoundingClientRect());
+      }else{
+        for(const child of node.childNodes)collect(child);
+      }
+    }
+    function add(rect){
+      if(rect.height)lines.push({top:rect.top-origin,bottom:rect.bottom-origin});
+    }
+    const probe=document.createRange();
+    collect(body);
+    lines.sort((a,b)=>a.top-b.top);
+    const result=[{start:0,end:height}];
+    let current=result[0],bottom=0;
+    for(const line of lines){
+      if(line.top>=bottom && line.bottom>current.start+height-5 && bottom>current.start){
+        // Cut in the whitespace, including when a wrapped paragraph spans pages.
+        const cut=Math.round((bottom+line.top)/2);
+        current.end=Math.min(current.end,cut);
+        const start=Math.max(cut,Math.floor(line.top)-10);
+        current={start,end:start+height};
+        result.push(current);
+      }
+      bottom=Math.max(bottom,line.bottom);
+    }
+    return result;
+  }
+
   function show(index){
     page=Math.min(pages-1,Math.max(0,index));
-    const left=page*pitch;
+    const slice=slices?.[page];
+    const left=slice?0:page*pitch;
+    viewport.style.clipPath=slice?'inset(0 0 '+Math.max(0,viewport.clientHeight-slice.end+slice.start)+'px 0)':'';
     if(Math.abs(viewport.scrollLeft-left)>1)viewport.scrollLeft=left;
-    if(viewport.scrollTop)viewport.scrollTop=0;
+    const top=slice?.start||0;
+    if(Math.abs(viewport.scrollTop-top)>.5)viewport.scrollTop=top;
     previous.disabled=page===0;
     next.disabled=page>=pages-1;
     const status=`第 ${page+1} / ${pages} 页`;
@@ -2303,18 +2350,22 @@ function bindNotePages(body, formatting){
     reveal=false;
     const gap=parseFloat(getComputedStyle(body).columnGap)||0;
     pitch=body.clientWidth+gap;
-    pages=1+Math.max(0,Math.round((viewport.scrollWidth-viewport.clientWidth)/pitch));
+    slices=mobile.matches?measurePages():null;
+    pages=slices?slices.length:1+Math.max(0,Math.round((viewport.scrollWidth-viewport.clientWidth)/pitch));
     if(body.contains(document.activeElement)){
       const active=document.activeElement;
       const range=noteSelection(body);
       const rect=active===body&&range?.collapsed?caretRect(range):active!==body?active.getBoundingClientRect():null;
       if(rect){
         const x=rect.left-viewport.getBoundingClientRect().left-viewport.clientLeft-parseFloat(getComputedStyle(viewport).paddingLeft)+viewport.scrollLeft;
-        show(Math.floor((x+gap/2)/pitch));
-        if(typing&&matchMedia('(max-width:860px)').matches){
+        const y=rect.top+rect.height/2-body.getBoundingClientRect().top;
+        const oldTop=viewport.scrollTop;
+        show(slices?slices.findLastIndex(slice=>slice.start<=y):Math.floor((x+gap/2)/pitch));
+        if(typing&&slices){
           const screen=window.visualViewport;
           const top=screen?.offsetTop||0;
-          if(rect.top<top+4||rect.bottom>top+(screen?.height||innerHeight)-72){
+          const delta=oldTop-viewport.scrollTop;
+          if(rect.top+delta<top+4||rect.bottom+delta>top+(screen?.height||innerHeight)-72){
             const pane=viewport.closest('.note-fullscreen .note-edit-pane')||window;
             const bounds=viewport.getBoundingClientRect();
             pane.scrollBy({top:bounds.top-top-8,behavior:'instant'});
@@ -2372,6 +2423,10 @@ function bindNotePages(body, formatting){
   },options);
   const observer=new ResizeObserver(schedule);
   observer.observe(viewport);
+  observer.observe(body);
+  viewport.addEventListener('scroll',()=>{
+    if(slices&&Math.abs(viewport.scrollTop-slices[page].start)>1)schedule();
+  },options);
   refresh();
   return {focusPage,cancel(){controller.abort();observer.disconnect();cancelAnimationFrame(frame);}};
 }
